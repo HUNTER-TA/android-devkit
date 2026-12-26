@@ -1,0 +1,132 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "io.github.hunter-ta",
+    "module": "android-updater",
+    "version": "1.0.0",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "8.11.1"
+    }
+  },
+  "variants": [
+    {
+      "name": "releaseVariantReleaseApiPublication",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-api"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.0.21"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "android-updater-1.0.0.aar",
+          "url": "android-updater-1.0.0.aar",
+          "size": 136235,
+          "sha512": "d2c3048e7b3017c2bb679cadcec36a7aa95808c07084419cb40bb58490a524df287e16cd43bd9fe2c66283c96a11280f48b9f493aeb333883860e38f393cc031",
+          "sha256": "015604a71e6e45bd56c0fa39350bfef25c903586e7501879900e47b276574b9d",
+          "sha1": "d31ce800b3f4f5e96ab4eedb33c2e74b8bc7a1f2",
+          "md5": "0436e3684246f068f8d7e75eceda0e2c"
+        }
+      ]
+    },
+    {
+      "name": "releaseVariantReleaseRuntimePublication",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-runtime"
+      },
+      "dependencies": [
+        {
+          "group": "androidx.core",
+          "module": "core-ktx",
+          "version": {
+            "requires": "1.15.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlinx",
+          "module": "kotlinx-coroutines-android",
+          "version": {
+            "requires": "1.9.0"
+          }
+        },
+        {
+          "group": "androidx.compose",
+          "module": "compose-bom",
+          "version": {
+            "requires": "2024.12.01"
+          },
+          "attributes": {
+            "org.gradle.category": "platform"
+          }
+        },
+        {
+          "group": "androidx.compose.ui",
+          "module": "ui"
+        },
+        {
+          "group": "androidx.compose.material3",
+          "module": "material3"
+        },
+        {
+          "group": "androidx.compose.material",
+          "module": "material-icons-extended"
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.0.21"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "android-updater-1.0.0.aar",
+          "url": "android-updater-1.0.0.aar",
+          "size": 136235,
+          "sha512": "d2c3048e7b3017c2bb679cadcec36a7aa95808c07084419cb40bb58490a524df287e16cd43bd9fe2c66283c96a11280f48b9f493aeb333883860e38f393cc031",
+          "sha256": "015604a71e6e45bd56c0fa39350bfef25c903586e7501879900e47b276574b9d",
+          "sha1": "d31ce800b3f4f5e96ab4eedb33c2e74b8bc7a1f2",
+          "md5": "0436e3684246f068f8d7e75eceda0e2c"
+        }
+      ]
+    },
+    {
+      "name": "releaseVariantReleaseSourcePublication",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "android-updater-1.0.0-sources.jar",
+          "url": "android-updater-1.0.0-sources.jar",
+          "size": 15041,
+          "sha512": "c189e8230c459733a8617d02646888d484f791eb52cd1bc9bc2d72325c809e980568616d2af9dcdbf26447589b441a96d754fd50e8ae822bc229b2e1d722338a",
+          "sha256": "56b1588d094b51848135d5e90f05a3f21469666637340da4f34d1c5adbce81ed",
+          "sha1": "18ab166c60e7ef9d16337465128d600e863a2185",
+          "md5": "61e6b5cb86874e3c4fee9062f850b775"
+        }
+      ]
+    }
+  ]
+}
