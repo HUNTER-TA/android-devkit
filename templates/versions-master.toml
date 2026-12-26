@@ -1,0 +1,26 @@
+# Master Version Catalog for HUNTER-TA Android Apps
+# Check drift across apps with: android-dev deps check
+
+[versions]
+agp = "8.7.3"
+kotlin = "2.0.21"
+compileSdk = "35"
+minSdk = "33"
+targetSdk = "35"
+
+coreKtx = "1.15.0"
+lifecycle = "2.8.7"
+activityCompose = "1.9.3"
+coroutines = "1.9.0"
+composeBom = "2024.12.01"
+
+junit = "4.13.2"
+huntertaUpdater = "1.0.0"
+
+# Optional app-specific libraries (tracked for consistency when used)
+okhttp = "4.12.0"
+carApp = "1.4.0"
+media3 = "1.5.1"
+shizuku = "13.1.5"
+xposed = "82"
+orgJson = "20240303"

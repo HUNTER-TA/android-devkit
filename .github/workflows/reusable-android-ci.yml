@@ -1,0 +1,95 @@
+name: Reusable Android CI
+
+on:
+  workflow_call:
+    inputs:
+      app_name:
+        description: "Application slug used for artifact naming (e.g. power-tether)"
+        required: true
+        type: string
+      java_version:
+        description: "Temurin JDK version"
+        required: false
+        default: "17"
+        type: string
+      run_lint:
+        description: "Run Android Lint (lintDebug)"
+        required: false
+        default: true
+        type: boolean
+      run_release_check:
+        description: "Also run assembleRelease to verify R8/ProGuard rules"
+        required: false
+        default: false
+        type: boolean
+      working_directory:
+        description: "Gradle project root relative to repository root"
+        required: false
+        default: "."
+        type: string
+
+jobs:
+  test-and-build:
+    name: Unit Tests, Lint & Debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: ${{ inputs.working_directory }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK ${{ inputs.java_version }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java_version }}
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Run unit tests
+        run: ./gradlew --no-daemon testDebugUnitTest
+
+      - name: Run Android Lint
+        if: inputs.run_lint
+        run: ./gradlew --no-daemon lintDebug
+
+      - name: Build Debug APK
+        run: ./gradlew --no-daemon assembleDebug
+
+      - name: Verify Release build (R8/ProGuard)
+        if: inputs.run_release_check
+        run: ./gradlew --no-daemon assembleRelease
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.app_name }}-unit-test-reports
+          path: ${{ inputs.working_directory }}/app/build/reports/tests/testDebugUnitTest/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Upload Lint report
+        if: always() && inputs.run_lint
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.app_name }}-lint-report
+          path: ${{ inputs.working_directory }}/app/build/reports/lint-results-debug.html
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.app_name }}-debug-apk
+          path: ${{ inputs.working_directory }}/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14

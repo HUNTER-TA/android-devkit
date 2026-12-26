@@ -1,0 +1,21 @@
+# Gradle / Android build outputs
+.gradle/
+.kotlin/
+build/
+**/build/
+dist/
+maven-staging/
+local.properties
+*.iml
+.idea/
+.DS_Store
+
+# Keystores & secrets (never commit)
+*.jks
+*.keystore
+keystore.properties
+signing/
+.env
+
+# Logs
+*.log

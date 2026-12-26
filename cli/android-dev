@@ -1,0 +1,787 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# ==============================================================================
+# android-dev — Unified Android Development, Build, Signing & Release CLI
+# Part of HUNTER-TA/android-devkit
+# ==============================================================================
+
+SOURCE="${BASH_SOURCE[0]}"
+while [[ -L "${SOURCE}" ]]; do
+    DIR="$(cd -P "$(dirname "${SOURCE}")" && pwd)"
+    SOURCE="$(readlink "${SOURCE}")"
+    [[ "${SOURCE}" != /* ]] && SOURCE="${DIR}/${SOURCE}"
+done
+CLI_DIR="$(cd -P "$(dirname "${SOURCE}")" && pwd)"
+DEVKIT_DIR="${ANDROID_DEVKIT_DIR:-$(cd "${CLI_DIR}/.." && pwd)}"
+
+BUILDER_IMAGE="${ANDROID_BUILDER_IMAGE:-ghcr.io/hunter-ta/android-builder:sdk35}"
+GRADLE_CACHE_DIR="${ANDROID_GRADLE_CACHE:-${HOME}/.cache/android-gradle}"
+SIGNING_ROOT="${ANDROID_SIGNING_DIR:-${HOME}/.config/android-signing}"
+APPS_ROOT="${ANDROID_APPS_DIR:-/home/hunter/git/android_apps}"
+
+color_info() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+color_ok()   { printf '\033[1;32m[OK]\033[0m %s\n' "$*"; }
+color_warn() { printf '\033[1;33m[WARN]\033[0m %s\n' "$*" >&2; }
+color_err()  { printf '\033[1;31m[ERR]\033[0m %s\n' "$*" >&2; }
+
+die() {
+    color_err "$*"
+    exit 1
+}
+
+find_gh() {
+    if command -v gh >/dev/null 2>&1; then
+        command -v gh
+    elif [[ -x "${HOME}/.gemini/config/plugins/github/skills/github/scripts/gh" ]]; then
+        echo "${HOME}/.gemini/config/plugins/github/skills/github/scripts/gh"
+    else
+        die "gh CLI が見つかりません。GitHub CLI を導入してください。"
+    fi
+}
+
+find_project_root() {
+    local dir="${PWD}"
+    while [[ "${dir}" != "/" ]]; do
+        if [[ -f "${dir}/gradlew" && ( -f "${dir}/settings.gradle.kts" || -f "${dir}/settings.gradle" ) ]]; then
+            echo "${dir}"
+            return 0
+        fi
+        dir="$(dirname "${dir}")"
+    done
+    die "Gradle プロジェクトルート（gradlew + settings.gradle.kts）が見つかりません。アプリディレクトリ内で実行してください。"
+}
+
+ensure_builder_image() {
+    if docker image inspect "${BUILDER_IMAGE}" >/dev/null 2>&1; then
+        return 0
+    fi
+    color_info "Pulling builder image ${BUILDER_IMAGE}..."
+    if docker pull "${BUILDER_IMAGE}" >/dev/null 2>&1; then
+        return 0
+    fi
+    if [[ -f "${DEVKIT_DIR}/docker/Dockerfile" ]]; then
+        color_warn "Pull に失敗したため ${DEVKIT_DIR}/docker/Dockerfile からローカルビルドします..."
+        docker build -f "${DEVKIT_DIR}/docker/Dockerfile" -t "${BUILDER_IMAGE}" "${DEVKIT_DIR}/docker"
+        return 0
+    fi
+    die "ビルダーイメージ ${BUILDER_IMAGE} を取得できませんでした。"
+}
+
+run_in_builder() {
+    local project_dir="$1"
+    shift
+    ensure_builder_image
+    mkdir -p "${GRADLE_CACHE_DIR}"
+
+    local extra_mounts=()
+    local extra_envs=()
+    if [[ -n "${ANDROID_KEYSTORE_PATH:-}" && -f "${ANDROID_KEYSTORE_PATH}" ]]; then
+        local ks_abs
+        ks_abs="$(realpath "${ANDROID_KEYSTORE_PATH}")"
+        extra_mounts+=(-v "${ks_abs}:/tmp/signing/release.jks:ro")
+        extra_envs+=(-e "ANDROID_KEYSTORE_PATH=/tmp/signing/release.jks")
+    fi
+
+    docker run --rm \
+        -u "$(id -u):$(id -g)" \
+        -e HOME=/tmp/gradle-home \
+        -e ANDROID_USER_HOME=/tmp/android-home \
+        -e GRADLE_USER_HOME=/tmp/gradle-cache \
+        -e APP_VERSION_NAME="${APP_VERSION_NAME:-0.1.0}" \
+        -e APP_VERSION_CODE="${APP_VERSION_CODE:-1}" \
+        -e ANDROID_KEYSTORE_PASSWORD="${ANDROID_KEYSTORE_PASSWORD:-}" \
+        -e ANDROID_KEY_ALIAS="${ANDROID_KEY_ALIAS:-}" \
+        -e ANDROID_KEY_PASSWORD="${ANDROID_KEY_PASSWORD:-}" \
+        "${extra_envs[@]}" \
+        -v "${project_dir}:/workspace" \
+        -v "${GRADLE_CACHE_DIR}:/tmp/gradle-cache" \
+        "${extra_mounts[@]}" \
+        "${BUILDER_IMAGE}" \
+        bash -c "mkdir -p /tmp/gradle-home /tmp/android-home && $*"
+}
+
+cmd_build() {
+    local build_type="debug"
+    local skip_checks="false"
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            debug|release) build_type="$1" ;;
+            --skip-checks) skip_checks="true" ;;
+            -h|--help)
+                cat <<'USAGE'
+Usage: android-dev build [debug|release] [--skip-checks]
+USAGE
+                return 0
+                ;;
+            *) die "不明なオプション: $1" ;;
+        esac
+        shift
+    done
+
+    local project_dir app_name
+    project_dir="$(find_project_root)"
+    app_name="$(basename "${project_dir}")"
+    mkdir -p "${project_dir}/dist"
+
+    local gradle_tasks apk_src apk_dest
+    if [[ "${build_type}" == "release" ]]; then
+        if [[ "${skip_checks}" == "true" ]]; then
+            gradle_tasks="assembleRelease"
+        else
+            gradle_tasks="testDebugUnitTest lintDebug assembleRelease"
+        fi
+        apk_src="app/build/outputs/apk/release/app-release.apk"
+        apk_dest="dist/${app_name}-release.apk"
+
+        # Auto-discover unified keystore if ANDROID_KEYSTORE_PATH is unset
+        local default_ks="${SIGNING_ROOT}/${app_name}/release.jks"
+        if [[ -z "${ANDROID_KEYSTORE_PATH:-}" && -f "${default_ks}" ]]; then
+            export ANDROID_KEYSTORE_PATH="${default_ks}"
+            color_info "Using unified keystore: ${default_ks}"
+        fi
+        if [[ -n "${ANDROID_KEYSTORE_PATH:-}" && -f "${ANDROID_KEYSTORE_PATH}" ]]; then
+            if [[ -z "${ANDROID_KEY_ALIAS:-}" ]]; then
+                read -rp "Key Alias: " ANDROID_KEY_ALIAS
+                export ANDROID_KEY_ALIAS
+            fi
+            if [[ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ]]; then
+                read -rsp "Keystore Password: " ANDROID_KEYSTORE_PASSWORD
+                echo
+                export ANDROID_KEYSTORE_PASSWORD
+            fi
+            if [[ -z "${ANDROID_KEY_PASSWORD:-}" ]]; then
+                read -rsp "Key Password (Enter to reuse Keystore Password): " ANDROID_KEY_PASSWORD
+                echo
+                [[ -z "${ANDROID_KEY_PASSWORD}" ]] && ANDROID_KEY_PASSWORD="${ANDROID_KEYSTORE_PASSWORD}"
+                export ANDROID_KEY_PASSWORD
+            fi
+        else
+            color_warn "署名鍵が未指定のため未署名 Release APK（app-release-unsigned.apk）になる場合があります。"
+            apk_src="app/build/outputs/apk/release/app-release-unsigned.apk"
+        fi
+    else
+        if [[ "${skip_checks}" == "true" ]]; then
+            gradle_tasks="assembleDebug"
+        else
+            gradle_tasks="testDebugUnitTest lintDebug assembleDebug"
+        fi
+        apk_src="app/build/outputs/apk/debug/app-debug.apk"
+        apk_dest="dist/${app_name}-debug.apk"
+    fi
+
+    color_info "[${app_name}] Running Gradle: ${gradle_tasks}"
+    run_in_builder "${project_dir}" "./gradlew --no-daemon ${gradle_tasks}"
+
+    if [[ ! -f "${project_dir}/${apk_src}" && "${build_type}" == "release" && -f "${project_dir}/app/build/outputs/apk/release/app-release-unsigned.apk" ]]; then
+        apk_src="app/build/outputs/apk/release/app-release-unsigned.apk"
+    fi
+
+    if [[ -f "${project_dir}/${apk_src}" ]]; then
+        cp "${project_dir}/${apk_src}" "${project_dir}/${apk_dest}"
+        (cd "${project_dir}/dist" && sha256sum "$(basename "${apk_dest}")" > "$(basename "${apk_dest}").sha256")
+        color_ok "Build succeeded: ${apk_dest}"
+        cat "${project_dir}/${apk_dest}.sha256"
+    else
+        die "想定される APK が見つかりませんでした: ${apk_src}"
+    fi
+}
+
+cmd_test() {
+    local project_dir
+    project_dir="$(find_project_root)"
+    color_info "[$(basename "${project_dir}")] Running unit tests..."
+    run_in_builder "${project_dir}" "./gradlew --no-daemon testDebugUnitTest"
+    color_ok "Unit tests passed."
+}
+
+cmd_lint() {
+    local project_dir
+    project_dir="$(find_project_root)"
+    color_info "[$(basename "${project_dir}")] Running Android Lint..."
+    run_in_builder "${project_dir}" "./gradlew --no-daemon lintDebug"
+    color_ok "Lint passed."
+}
+
+cmd_gradle() {
+    [[ $# -gt 0 ]] || die "Usage: android-dev gradle <gradle-args...>"
+    local project_dir
+    project_dir="$(find_project_root)"
+    run_in_builder "${project_dir}" "./gradlew --no-daemon $*"
+}
+
+cmd_install() {
+    local build_type="debug"
+    local serial=""
+    local apk_path=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            debug|release) build_type="$1" ;;
+            --serial|-s) serial="$2"; shift ;;
+            --apk) apk_path="$2"; shift ;;
+            -h|--help)
+                cat <<'USAGE'
+Usage: android-dev install [debug|release] [--serial <device-or-host:port>] [--apk <path>]
+USAGE
+                return 0
+                ;;
+            *) die "不明なオプション: $1" ;;
+        esac
+        shift
+    done
+
+    local project_dir app_name
+    project_dir="$(find_project_root)"
+    app_name="$(basename "${project_dir}")"
+    if [[ -z "${apk_path}" ]]; then
+        apk_path="${project_dir}/dist/${app_name}-${build_type}.apk"
+    fi
+    [[ -f "${apk_path}" ]] || die "APK が見つかりません: ${apk_path}（先に android-dev build ${build_type} を実行してください）"
+
+    local adb_args=()
+    [[ -n "${serial}" ]] && adb_args+=(-s "${serial}")
+
+    if command -v adb >/dev/null 2>&1; then
+        color_info "Installing via host adb: ${apk_path}"
+        adb "${adb_args[@]}" install -r "${apk_path}"
+    else
+        ensure_builder_image
+        color_info "Host adb not found; installing via builder container adb: ${apk_path}"
+        local apk_abs
+        apk_abs="$(realpath "${apk_path}")"
+        local docker_flags=(--rm --network host -v "${apk_abs}:/tmp/app.apk:ro")
+        if [[ -d /dev/bus/usb ]]; then
+            docker_flags+=(--privileged -v /dev/bus/usb:/dev/bus/usb)
+        fi
+        if [[ -n "${serial}" && "${serial}" == *:* ]]; then
+            docker run "${docker_flags[@]}" "${BUILDER_IMAGE}" \
+                bash -c "adb connect '${serial}' && adb -s '${serial}' install -r /tmp/app.apk"
+        else
+            docker run "${docker_flags[@]}" "${BUILDER_IMAGE}" \
+                adb "${adb_args[@]}" install -r /tmp/app.apk
+        fi
+    fi
+    color_ok "Installed ${apk_path}"
+}
+
+cmd_release() {
+    local tag=""
+    local skip_checks="false"
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --skip-local-checks) skip_checks="true" ;;
+            -h|--help)
+                cat <<'USAGE'
+Usage: android-dev release <vX.Y.Z> [--skip-local-checks]
+USAGE
+                return 0
+                ;;
+            v*) tag="$1" ;;
+            *) die "タグは vX.Y.Z 形式で指定してください: $1" ;;
+        esac
+        shift
+    done
+
+    [[ -n "${tag}" ]] || die "Usage: android-dev release <vX.Y.Z> [--skip-local-checks]"
+    [[ "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || die "不正なセマンティックバージョンタグ: ${tag}"
+
+    local project_dir
+    project_dir="$(find_project_root)"
+    cd "${project_dir}"
+
+    if [[ -n "$(git status --porcelain)" ]]; then
+        die "未コミットの変更があります。コミットまたは退避してからリリースしてください。"
+    fi
+    if git rev-parse "${tag}" >/dev/null 2>&1; then
+        die "タグ ${tag} は既に存在します。"
+    fi
+
+    if [[ "${skip_checks}" != "true" ]]; then
+        color_info "Running pre-release local checks (unit test + lint)..."
+        run_in_builder "${project_dir}" "./gradlew --no-daemon testDebugUnitTest lintDebug"
+    fi
+
+    color_info "Creating annotated tag ${tag} and pushing to origin..."
+    git tag -a "${tag}" -m "Release ${tag}"
+    git push origin "${tag}"
+    color_ok "Pushed tag ${tag}. GitHub Actions Release workflow started."
+
+    local gh_bin
+    gh_bin="$(find_gh)"
+    color_info "Checking GitHub Actions run status..."
+    sleep 3
+    "${gh_bin}" run list --limit 3
+}
+
+cmd_keystore() {
+    local sub="${1:-}"
+    shift || true
+    case "${sub}" in
+        create)
+            local app_name="${1:-}"
+            shift || true
+            [[ -n "${app_name}" ]] || die "Usage: android-dev keystore create <app-name> [--alias <alias>] [--dname <dname>]"
+            local key_alias="${app_name//-/}"
+            local dname="CN=${app_name}, OU=Release, O=HUNTER-TA, L=Tokyo, S=Tokyo, C=JP"
+            while [[ $# -gt 0 ]]; do
+                case "$1" in
+                    --alias) key_alias="$2"; shift ;;
+                    --dname) dname="$2"; shift ;;
+                    *) die "不明なオプション: $1" ;;
+                esac
+                shift
+            done
+
+            mkdir -p -m 700 "${SIGNING_ROOT}" "${SIGNING_ROOT}/${app_name}"
+            chmod 700 "${SIGNING_ROOT}" "${SIGNING_ROOT}/${app_name}"
+            local ks_file="${SIGNING_ROOT}/${app_name}/release.jks"
+            [[ ! -f "${ks_file}" ]] || die "Keystore は既に存在します: ${ks_file}"
+
+            local store_pass key_pass
+            while true; do
+                read -rsp "Enter Keystore password (min 6 chars): " store_pass
+                echo
+                (( ${#store_pass} >= 6 )) && break
+                color_warn "6文字以上で入力してください。"
+            done
+            while true; do
+                read -rsp "Enter Key password (Enter to reuse Keystore password): " key_pass
+                echo
+                if [[ -z "${key_pass}" ]]; then
+                    key_pass="${store_pass}"
+                    break
+                fi
+                (( ${#key_pass} >= 6 )) && break
+                color_warn "6文字以上で入力してください。"
+            done
+
+            ensure_builder_image
+            docker run --rm \
+                -u "$(id -u):$(id -g)" \
+                -v "${SIGNING_ROOT}/${app_name}:/out" \
+                "${BUILDER_IMAGE}" \
+                keytool -genkeypair -v \
+                    -keystore /out/release.jks \
+                    -alias "${key_alias}" \
+                    -keyalg RSA \
+                    -keysize 2048 \
+                    -validity 10000 \
+                    -storepass "${store_pass}" \
+                    -keypass "${key_pass}" \
+                    -dname "${dname}"
+
+            chmod 600 "${ks_file}"
+            color_ok "Keystore generated: ${ks_file} (alias: ${key_alias})"
+            color_info "GitHub Secrets へ登録するには以下を実行してください:"
+            echo "  android-dev keystore sync ${app_name} --alias ${key_alias}"
+            ;;
+
+        sync)
+            local app_name="${1:-}"
+            shift || true
+            [[ -n "${app_name}" ]] || die "Usage: android-dev keystore sync <app-name> [--repo HUNTER-TA/<app>] [--alias <alias>]"
+            local repo="HUNTER-TA/${app_name}"
+            local key_alias="${app_name//-/}"
+            while [[ $# -gt 0 ]]; do
+                case "$1" in
+                    --repo|-R) repo="$2"; shift ;;
+                    --alias) key_alias="$2"; shift ;;
+                    *) die "不明なオプション: $1" ;;
+                esac
+                shift
+            done
+
+            local ks_file="${SIGNING_ROOT}/${app_name}/release.jks"
+            [[ -f "${ks_file}" ]] || die "Keystore が見つかりません: ${ks_file}"
+
+            local store_pass key_pass
+            read -rsp "Enter Keystore password for ${app_name}: " store_pass
+            echo
+            read -rsp "Enter Key password (Enter to reuse Keystore password): " key_pass
+            echo
+            [[ -z "${key_pass}" ]] && key_pass="${store_pass}"
+
+            # Verify password and alias before pushing to GitHub Secrets
+            ensure_builder_image
+            color_info "Verifying keystore credentials locally..."
+            docker run --rm \
+                -v "${ks_file}:/in/release.jks:ro" \
+                "${BUILDER_IMAGE}" \
+                keytool -list -keystore /in/release.jks -alias "${key_alias}" -storepass "${store_pass}" >/dev/null \
+                || die "Keystore パスワードまたはエイリアス (${key_alias}) の検証に失敗しました。"
+
+            local gh_bin b64
+            gh_bin="$(find_gh)"
+            b64="$(base64 -w 0 "${ks_file}")"
+
+            color_info "Syncing 4 signing secrets to ${repo}..."
+            printf '%s' "${b64}" | "${gh_bin}" secret set ANDROID_KEYSTORE_BASE64 -R "${repo}"
+            printf '%s' "${store_pass}" | "${gh_bin}" secret set ANDROID_KEYSTORE_PASSWORD -R "${repo}"
+            printf '%s' "${key_alias}" | "${gh_bin}" secret set ANDROID_KEY_ALIAS -R "${repo}"
+            printf '%s' "${key_pass}" | "${gh_bin}" secret set ANDROID_KEY_PASSWORD -R "${repo}"
+            color_ok "Synced ANDROID_KEYSTORE_* secrets to ${repo}."
+            ;;
+
+        list)
+            if [[ ! -d "${SIGNING_ROOT}" ]]; then
+                color_warn "Signing directory not found: ${SIGNING_ROOT}"
+                return 0
+            fi
+            color_info "Unified Keystores under ${SIGNING_ROOT}:"
+            local found="false"
+            for ks in "${SIGNING_ROOT}"/*/release.jks; do
+                [[ -f "${ks}" ]] || continue
+                found="true"
+                local app perm sum
+                app="$(basename "$(dirname "${ks}")")"
+                perm="$(stat -c '%a' "${ks}")"
+                sum="$(sha256sum "${ks}" | awk '{print substr($1,1,16)}')"
+                printf '  %-20s mode=%s  file_sha256=%s...  path=%s\n' "${app}" "${perm}" "${sum}" "${ks}"
+            done
+            [[ "${found}" == "true" ]] || echo "  (none)"
+            ;;
+
+        *)
+            cat <<'USAGE'
+Usage:
+  android-dev keystore create <app-name> [--alias <alias>] [--dname <dname>]
+  android-dev keystore sync   <app-name> [--repo HUNTER-TA/<app>] [--alias <alias>]
+  android-dev keystore list
+USAGE
+            ;;
+    esac
+}
+
+cmd_new() {
+    local app_name=""
+    local pkg=""
+    local display_name=""
+    local is_private="false"
+    local parent_dir="${APPS_ROOT}"
+
+    if [[ $# -gt 0 && "$1" != -* ]]; then
+        app_name="$1"
+        shift
+    fi
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --package|-p) pkg="$2"; shift ;;
+            --display-name|-n) display_name="$2"; shift ;;
+            --private) is_private="true" ;;
+            --dir|-d) parent_dir="$2"; shift ;;
+            -h|--help)
+                cat <<'USAGE'
+Usage: android-dev new <app-name> --package <com.example.app> --display-name <AppName> [--private] [--dir <parent>]
+USAGE
+                return 0
+                ;;
+            *) die "不明なオプション: $1" ;;
+        esac
+        shift
+    done
+
+    [[ -n "${app_name}" && -n "${pkg}" && -n "${display_name}" ]] \
+        || die "Usage: android-dev new <app-name> --package <com.example.app> --display-name <AppName> [--private] [--dir <parent>]"
+
+    local target_dir="${parent_dir}/${app_name}"
+    [[ ! -e "${target_dir}" ]] || die "出力先が既に存在します: ${target_dir}"
+
+    local tpl_dir="${DEVKIT_DIR}/templates/app-template"
+    [[ -d "${tpl_dir}" ]] || die "テンプレートが見つかりません: ${tpl_dir}"
+
+    local pkg_path="${pkg//.//}"
+    color_info "Scaffolding new Android app '${display_name}' (${pkg}) at ${target_dir}..."
+    mkdir -p "${target_dir}"
+    cp -r "${tpl_dir}/." "${target_dir}/"
+
+    # Copy Gradle wrapper from android-updater
+    mkdir -p "${target_dir}/gradle/wrapper"
+    cp "${DEVKIT_DIR}/libraries/android-updater/gradlew" "${DEVKIT_DIR}/libraries/android-updater/gradlew.bat" "${target_dir}/"
+    cp "${DEVKIT_DIR}/libraries/android-updater/gradle/wrapper/gradle-wrapper.jar" \
+       "${DEVKIT_DIR}/libraries/android-updater/gradle/wrapper/gradle-wrapper.properties" \
+       "${target_dir}/gradle/wrapper/"
+    chmod +x "${target_dir}/gradlew" "${target_dir}/scripts/build-apk.sh"
+
+    # Move package placeholder directories
+    mkdir -p "${target_dir}/app/src/main/java/${pkg_path}" "${target_dir}/app/src/test/java/${pkg_path}"
+    mv "${target_dir}/app/src/main/java/__PACKAGE_PATH__"/* "${target_dir}/app/src/main/java/${pkg_path}/"
+    mv "${target_dir}/app/src/test/java/__PACKAGE_PATH__"/* "${target_dir}/app/src/test/java/${pkg_path}/"
+    rmdir "${target_dir}/app/src/main/java/__PACKAGE_PATH__" "${target_dir}/app/src/test/java/__PACKAGE_PATH__"
+
+    # Substitute placeholders in text files
+    python3 - "${target_dir}" "${app_name}" "${pkg}" "${display_name}" "${is_private}" <<'PY'
+import os, sys
+
+root, app_name, pkg, display_name, is_private = sys.argv[1:6]
+replacements = {
+    "__APP_NAME__": app_name,
+    "__PACKAGE_NAME__": pkg,
+    "__DISPLAY_NAME__": display_name,
+    "__IS_PRIVATE__": is_private,
+}
+skip_exts = {".jar", ".png", ".webp", ".jks"}
+
+for dirpath, _, filenames in os.walk(root):
+    for fn in filenames:
+        if os.path.splitext(fn)[1].lower() in skip_exts:
+            continue
+        p = os.path.join(dirpath, fn)
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                data = f.read()
+        except UnicodeDecodeError:
+            continue
+        updated = data
+        for k, v in replacements.items():
+            updated = updated.replace(k, v)
+        if updated != data:
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(updated)
+PY
+
+    # Initialize git repository with required initial empty commit
+    (
+        cd "${target_dir}"
+        git init -b main >/dev/null
+        git commit --allow-empty -m "chore: initial commit" >/dev/null
+    )
+
+    color_ok "Scaffolded ${target_dir}"
+    echo "Next steps:"
+    echo "  cd ${target_dir}"
+    echo "  android-dev build debug"
+    echo "  android-dev keystore create ${app_name}"
+}
+
+cmd_deps() {
+    local sub="${1:-check}"
+    shift || true
+    [[ "${sub}" == "check" ]] || die "Usage: android-dev deps check [apps-dir]"
+    local scan_dir="${1:-${APPS_ROOT}}"
+    local master="${DEVKIT_DIR}/templates/versions-master.toml"
+    [[ -f "${master}" ]] || die "Master catalog not found: ${master}"
+
+    python3 - "${master}" "${scan_dir}" <<'PY'
+import os, sys, tomllib
+
+master_path, scan_dir = sys.argv[1:3]
+with open(master_path, "rb") as f:
+    master = tomllib.load(f).get("versions", {})
+
+print(f"Master versions: {master_path}\n")
+drift_found = False
+
+for entry in sorted(os.listdir(scan_dir)):
+    catalog = os.path.join(scan_dir, entry, "gradle", "libs.versions.toml")
+    if not os.path.isfile(catalog):
+        continue
+    with open(catalog, "rb") as f:
+        vers = tomllib.load(f).get("versions", {})
+    diffs = []
+    for k, v in vers.items():
+        if k in master and str(master[k]) != str(v):
+            diffs.append((k, str(v), str(master[k])))
+    if diffs:
+        drift_found = True
+        print(f"[DRIFT] {entry}:")
+        for k, cur, exp in diffs:
+            print(f"  - {k}: {cur} (master: {exp})")
+    else:
+        print(f"[OK]    {entry}: all tracked versions match master")
+
+sys.exit(1 if drift_found else 0)
+PY
+}
+
+cmd_obtainium() {
+    local sub="${1:-export}"
+    shift || true
+    [[ "${sub}" == "export" ]] || die "Usage: android-dev obtainium export [-o <output.json>]"
+    local out_file=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -o|--output) out_file="$2"; shift ;;
+            *) die "不明なオプション: $1" ;;
+        esac
+        shift
+    done
+
+    local json_output
+    json_output="$(python3 - "${APPS_ROOT}" <<'PY'
+import json, os, re, subprocess, sys
+
+apps_root = sys.argv[1]
+apps = []
+
+for entry in sorted(os.listdir(apps_root)):
+    app_dir = os.path.join(apps_root, entry)
+    gradle_file = os.path.join(app_dir, "app", "build.gradle.kts")
+    if not os.path.isfile(gradle_file):
+        continue
+    with open(gradle_file, "r", encoding="utf-8") as f:
+        gradle_text = f.read()
+    m_id = re.search(r'applicationId\s*=\s*"([^"]+)"', gradle_text)
+    if not m_id:
+        continue
+    app_id = m_id.group(1)
+
+    remote = ""
+    try:
+        remote = subprocess.check_output(
+            ["git", "-C", app_dir, "remote", "get-url", "origin"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+    except Exception:
+        continue
+    m_repo = re.search(r'github\.com[:/]([^/]+/[^/.]+?)(?:\.git)?$', remote)
+    if not m_repo:
+        continue
+    repo_slug = m_repo.group(1)
+
+    name = entry
+    settings_file = os.path.join(app_dir, "settings.gradle.kts")
+    if os.path.isfile(settings_file):
+        with open(settings_file, "r", encoding="utf-8") as f:
+            m_name = re.search(r'rootProject\.name\s*=\s*"([^"]+)"', f.read())
+            if m_name:
+                name = m_name.group(1)
+
+    apps.append({
+        "id": app_id,
+        "url": f"https://github.com/{repo_slug}",
+        "author": repo_slug.split("/")[0],
+        "name": name,
+        "preferredApkIndex": 0,
+        "additionalSettings": json.dumps({
+            "includePrereleases": False,
+            "fallbackToOlderReleases": True,
+            "filterReleaseTitlesByRegEx": "",
+            "filterReleaseNotesByRegEx": "",
+            "verifyLatestTag": False,
+            "sortMethodChoice": "date",
+            "useLatestAssetDateAsReleaseDate": False,
+            "releaseTitleAsVersion": False,
+            "trackOnly": False,
+            "versionExtractionRegEx": "",
+            "matchGroupToUse": "",
+            "versionDetection": True,
+            "releaseDateAsVersion": False,
+            "useVersionCodeAsOSVersion": False,
+            "apkFilterRegEx": r"-release\.apk$",
+            "invertAPKFilter": False,
+            "autoApkFilterByArch": False,
+            "appName": name,
+            "shizukuPretendToBeGooglePlay": False,
+            "exemptFromBackgroundUpdates": False,
+            "skipUpdateNotifications": False,
+            "about": "",
+        }),
+        "overrideSource": "GitHub",
+    })
+
+print(json.dumps({"apps": apps}, ensure_ascii=False, indent=2))
+PY
+)"
+
+    if [[ -n "${out_file}" ]]; then
+        printf '%s\n' "${json_output}" > "${out_file}"
+        color_ok "Exported Obtainium config to ${out_file}"
+    else
+        printf '%s\n' "${json_output}"
+    fi
+}
+
+cmd_doctor() {
+    color_info "Running android-dev environment diagnostics..."
+    echo "  DEVKIT_DIR:       ${DEVKIT_DIR}"
+    echo "  BUILDER_IMAGE:    ${BUILDER_IMAGE}"
+    echo "  GRADLE_CACHE_DIR: ${GRADLE_CACHE_DIR}"
+    echo "  SIGNING_ROOT:     ${SIGNING_ROOT}"
+
+    if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+        color_ok "Docker daemon reachable"
+    else
+        color_err "Docker daemon not reachable"
+    fi
+
+    if docker image inspect "${BUILDER_IMAGE}" >/dev/null 2>&1; then
+        local img_size
+        img_size="$(docker image inspect "${BUILDER_IMAGE}" --format '{{.Size}}' | awk '{printf "%.0f MB", $1/1024/1024}')"
+        color_ok "Shared builder image cached locally (${BUILDER_IMAGE}, ${img_size})"
+    else
+        color_warn "Builder image not cached locally yet (will pull/build on first run)"
+    fi
+
+    if [[ -d "${GRADLE_CACHE_DIR}" ]]; then
+        color_ok "Shared Gradle cache exists ($(du -sh "${GRADLE_CACHE_DIR}" | awk '{print $1}'))"
+    else
+        color_warn "Shared Gradle cache does not exist yet: ${GRADLE_CACHE_DIR}"
+    fi
+
+    if [[ -d "${SIGNING_ROOT}" ]]; then
+        local dir_perm
+        dir_perm="$(stat -c '%a' "${SIGNING_ROOT}")"
+        if [[ "${dir_perm}" == "700" ]]; then
+            color_ok "Signing directory permissions OK (700)"
+        else
+            color_warn "Signing directory permissions are ${dir_perm} (recommended: 700)"
+        fi
+    else
+        color_warn "Signing directory not initialized yet: ${SIGNING_ROOT}"
+    fi
+
+    if command -v adb >/dev/null 2>&1; then
+        color_ok "Host adb available ($(adb version | head -n1))"
+    else
+        color_ok "Host adb not installed (will use container adb automatically)"
+    fi
+
+    local gh_bin
+    if gh_bin="$(find_gh 2>/dev/null)"; then
+        color_ok "GitHub CLI available (${gh_bin})"
+    else
+        color_warn "GitHub CLI not found"
+    fi
+}
+
+usage() {
+    cat <<'USAGE'
+android-dev — Unified Android Development, Build, Signing & Release CLI
+
+Usage:
+  android-dev build [debug|release] [--skip-checks]
+  android-dev test
+  android-dev lint
+  android-dev gradle <args...>
+  android-dev install [debug|release] [--serial <id>] [--apk <path>]
+  android-dev release <vX.Y.Z> [--skip-local-checks]
+  android-dev keystore <create|sync|list> ...
+  android-dev new <app-name> --package <pkg> --display-name <name> [--private]
+  android-dev deps check [apps-dir]
+  android-dev obtainium export [-o <file.json>]
+  android-dev doctor
+USAGE
+}
+
+main() {
+    local cmd="${1:-}"
+    shift || true
+    case "${cmd}" in
+        build)     cmd_build "$@" ;;
+        test)      cmd_test "$@" ;;
+        lint)      cmd_lint "$@" ;;
+        gradle)    cmd_gradle "$@" ;;
+        install)   cmd_install "$@" ;;
+        release)   cmd_release "$@" ;;
+        keystore)  cmd_keystore "$@" ;;
+        new)       cmd_new "$@" ;;
+        deps)      cmd_deps "$@" ;;
+        obtainium) cmd_obtainium "$@" ;;
+        doctor)    cmd_doctor "$@" ;;
+        -h|--help|"") usage ;;
+        *) die "不明なサブコマンド: ${cmd}（android-dev --help を参照）" ;;
+    esac
+}
+
+main "$@"

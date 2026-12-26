@@ -1,0 +1,30 @@
+name: Build & Release APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.0)"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark as pre-release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: HUNTER-TA/android-devkit/.github/workflows/reusable-android-release.yml@v1
+    with:
+      app_name: __APP_NAME__
+      display_name: __DISPLAY_NAME__
+      tag: ${{ inputs.tag }}
+      prerelease: ${{ inputs.prerelease || false }}
+    secrets: inherit

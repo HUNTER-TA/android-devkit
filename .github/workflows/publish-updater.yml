@@ -1,0 +1,112 @@
+name: Test & Publish android-updater Maven Repo
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "libraries/android-updater/**"
+      - ".github/workflows/publish-updater.yml"
+    tags:
+      - "updater-v*"
+      - "v*"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "libraries/android-updater/**"
+      - ".github/workflows/publish-updater.yml"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish Maven artifacts to gh-pages"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-updater-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test-and-publish:
+    name: Test, Lint & Publish android-updater AAR
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Run unit tests & Lint
+        working-directory: libraries/android-updater
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon testDebugUnitTest lintDebug assembleRelease
+
+      - name: Prepare gh-pages worktree & publish Maven artifacts
+        id: publish
+        if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.publish == true)
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          WORKTREE_DIR="${RUNNER_TEMP}/gh-pages"
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+            git fetch origin gh-pages
+            git worktree add "${WORKTREE_DIR}" origin/gh-pages
+            git -C "${WORKTREE_DIR}" checkout -B gh-pages
+          else
+            git worktree add --orphan -b gh-pages "${WORKTREE_DIR}"
+            rm -rf "${WORKTREE_DIR:?}"/*
+          fi
+
+          mkdir -p "${WORKTREE_DIR}/maven"
+
+          # Publish directly into gh-pages/maven so Gradle merges maven-metadata.xml across versions
+          (
+            cd libraries/android-updater
+            MAVEN_STAGING_DIR="${WORKTREE_DIR}/maven" ./gradlew --no-daemon :updater:publishReleasePublicationToLocalStagingRepository
+          )
+
+          VERSION=$(grep -E '^updaterLib\s*=' libraries/android-updater/gradle/libs.versions.toml | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "Published android-updater version=${VERSION}"
+          find "${WORKTREE_DIR}/maven" -type f | sort
+
+          cat > "${WORKTREE_DIR}/index.html" <<'HTML'
+          <!doctype html>
+          <html lang="en">
+          <head><meta charset="utf-8"><title>HUNTER-TA Android Maven Repository</title></head>
+          <body>
+            <h1>HUNTER-TA Android Maven Repository</h1>
+            <p>Maven URL: <code>https://hunter-ta.github.io/android-devkit/maven</code></p>
+            <p>Artifact: <code>io.github.hunter-ta:android-updater</code></p>
+          </body>
+          </html>
+          HTML
+
+          touch "${WORKTREE_DIR}/.nojekyll"
+
+          cd "${WORKTREE_DIR}"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to Maven repository."
+          else
+            git commit -m "chore(maven): publish android-updater ${VERSION}"
+            git push origin gh-pages
+          fi
