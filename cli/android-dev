@@ -267,12 +267,21 @@ USAGE
 cmd_release() {
     local tag=""
     local skip_checks="false"
+    local notes=""
+    local notes_file=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --skip-local-checks) skip_checks="true" ;;
+            --notes|-m) notes="$2"; shift ;;
+            --notes-file|-F) notes_file="$2"; shift ;;
             -h|--help)
                 cat <<'USAGE'
-Usage: android-dev release <vX.Y.Z> [--skip-local-checks]
+Usage: android-dev release <vX.Y.Z> [--skip-local-checks] [--notes "<markdown>"] [--notes-file <path>]
+
+リリースノート指定優先順（GitHub Actions 側）:
+  1. --notes / --notes-file で付与したタグ注釈本文
+  2. CHANGELOG.md の該当バージョンセクション
+  3. 前タグからの git log（Conventional Commits カテゴリ別自動生成）
 USAGE
                 return 0
                 ;;
@@ -282,8 +291,14 @@ USAGE
         shift
     done
 
-    [[ -n "${tag}" ]] || die "Usage: android-dev release <vX.Y.Z> [--skip-local-checks]"
+    [[ -n "${tag}" ]] || die "Usage: android-dev release <vX.Y.Z> [--skip-local-checks] [--notes \"<markdown>\"] [--notes-file <path>]"
     [[ "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || die "不正なセマンティックバージョンタグ: ${tag}"
+    if [[ -n "${notes}" && -n "${notes_file}" ]]; then
+        die "--notes と --notes-file は同時に指定できません。"
+    fi
+    if [[ -n "${notes_file}" && ! -f "${notes_file}" ]]; then
+        die "リリースノートファイルが見つかりません: ${notes_file}"
+    fi
 
     local project_dir
     project_dir="$(find_project_root)"
@@ -302,7 +317,13 @@ USAGE
     fi
 
     color_info "Creating annotated tag ${tag} and pushing to origin..."
-    git tag -a "${tag}" -m "Release ${tag}"
+    if [[ -n "${notes_file}" ]]; then
+        git tag -a "${tag}" -F "${notes_file}"
+    elif [[ -n "${notes}" ]]; then
+        git tag -a "${tag}" -m "${notes}"
+    else
+        git tag -a "${tag}" -m "Release ${tag}"
+    fi
     git push origin "${tag}"
     color_ok "Pushed tag ${tag}. GitHub Actions Release workflow started."
 
