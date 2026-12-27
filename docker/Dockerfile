@@ -1,6 +1,5 @@
 FROM eclipse-temurin:17-jdk-jammy
 
-LABEL org.opencontainers.image.source="https://github.com/HUNTER-TA/android-devkit"
 LABEL org.opencontainers.image.description="Unified Android SDK 35 + JDK 17 + Gradle 8.11.1 builder image"
 
 ENV ANDROID_SDK_ROOT=/opt/android-sdk

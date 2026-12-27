@@ -78,24 +78,31 @@ jobs:
 
           mkdir -p "${WORKTREE_DIR}/maven"
 
+          OWNER_LOWER="${GITHUB_REPOSITORY_OWNER,,}"
+          REPO_NAME="${GITHUB_REPOSITORY#*/}"
+          GROUP_ID="io.github.${OWNER_LOWER}"
+          MAVEN_URL="https://${OWNER_LOWER}.github.io/${REPO_NAME}/maven"
+
           # Publish directly into gh-pages/maven so Gradle merges maven-metadata.xml across versions
           (
             cd libraries/android-updater
-            MAVEN_STAGING_DIR="${WORKTREE_DIR}/maven" ./gradlew --no-daemon :updater:publishReleasePublicationToLocalStagingRepository
+            MAVEN_GROUP_ID="${GROUP_ID}" \
+            MAVEN_STAGING_DIR="${WORKTREE_DIR}/maven" \
+              ./gradlew --no-daemon :updater:publishReleasePublicationToLocalStagingRepository
           )
 
           VERSION=$(grep -E '^updaterLib\s*=' libraries/android-updater/gradle/libs.versions.toml | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
-          echo "Published android-updater version=${VERSION}"
+          echo "Published ${GROUP_ID}:android-updater:${VERSION}"
           find "${WORKTREE_DIR}/maven" -type f | sort
 
-          cat > "${WORKTREE_DIR}/index.html" <<'HTML'
+          cat > "${WORKTREE_DIR}/index.html" <<HTML
           <!doctype html>
           <html lang="en">
-          <head><meta charset="utf-8"><title>HUNTER-TA Android Maven Repository</title></head>
+          <head><meta charset="utf-8"><title>Android DevKit Maven Repository</title></head>
           <body>
-            <h1>HUNTER-TA Android Maven Repository</h1>
-            <p>Maven URL: <code>https://hunter-ta.github.io/android-devkit/maven</code></p>
-            <p>Artifact: <code>io.github.hunter-ta:android-updater</code></p>
+            <h1>Android DevKit Maven Repository</h1>
+            <p>Maven URL: <code>${MAVEN_URL}</code></p>
+            <p>Artifact: <code>${GROUP_ID}:android-updater</code></p>
           </body>
           </html>
           HTML

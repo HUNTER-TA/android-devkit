@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       app_name:
-        description: "Application slug used for artifact naming (e.g. power-tether)"
+        description: "Application slug used for artifact naming (e.g. my-app)"
         required: true
         type: string
       java_version:
