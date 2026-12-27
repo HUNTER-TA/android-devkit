@@ -1,4 +1,4 @@
-package io.github.hunterta.updater
+package dev.androiddevkit.updater
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,15 +18,15 @@ class Sha256VerifierTest {
         val hashB = "B".repeat(64)
         val text = """
             # comment line
-            $hashA  power-tether-v1.0.0-release.apk
-            $hashB *dist/auto-hotspot-v0.4.0-release.apk
+            $hashA  sample-app-v1.0.0-release.apk
+            $hashB *dist/other-app-v0.4.0-release.apk
             invalid line
         """.trimIndent()
 
         val parsed = Sha256Verifier.parseSha256Sums(text)
         assertEquals(2, parsed.size)
-        assertEquals(hashA, parsed["power-tether-v1.0.0-release.apk"])
-        assertEquals("b".repeat(64), parsed["auto-hotspot-v0.4.0-release.apk"])
+        assertEquals(hashA, parsed["sample-app-v1.0.0-release.apk"])
+        assertEquals("b".repeat(64), parsed["other-app-v0.4.0-release.apk"])
     }
 
     @Test

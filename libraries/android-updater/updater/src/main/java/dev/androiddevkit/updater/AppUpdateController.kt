@@ -1,4 +1,4 @@
-package io.github.hunterta.updater
+package dev.androiddevkit.updater
 
 import android.content.Context
 import kotlinx.coroutines.CoroutineScope

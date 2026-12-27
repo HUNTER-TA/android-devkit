@@ -1,4 +1,4 @@
-package io.github.hunterta.updater
+package dev.androiddevkit.updater
 
 import android.content.Context
 import java.io.File
@@ -7,7 +7,7 @@ import java.io.File
  * Configuration for GitHub Releases based in-app updates.
  */
 data class UpdateConfig(
-    val owner: String = "HUNTER-TA",
+    val owner: String,
     val repo: String,
     val currentVersionName: String,
     val currentVersionCode: Int = 0,

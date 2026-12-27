@@ -6,9 +6,17 @@ plugins {
 }
 
 val libVersion = libs.versions.updaterLib.get()
+val mavenGroupId = System.getenv("MAVEN_GROUP_ID")?.takeIf { it.isNotBlank() }
+    ?: System.getenv("GITHUB_REPOSITORY_OWNER")?.takeIf { it.isNotBlank() }?.let {
+        "io.github.${it.lowercase()}"
+    }
+    ?: "dev.androiddevkit"
+val repoUrl = System.getenv("GITHUB_REPOSITORY")?.takeIf { it.isNotBlank() }?.let {
+    "https://github.com/$it"
+}
 
 android {
-    namespace = "io.github.hunterta.updater"
+    namespace = "dev.androiddevkit.updater"
     compileSdk = 35
 
     defaultConfig {
@@ -65,7 +73,7 @@ dependencies {
 publishing {
     publications {
         register<MavenPublication>("release") {
-            groupId = "io.github.hunter-ta"
+            groupId = mavenGroupId
             artifactId = "android-updater"
             version = libVersion
 
@@ -74,9 +82,11 @@ publishing {
             }
 
             pom {
-                name.set("HUNTER-TA Android Updater")
+                name.set("Android Updater")
                 description.set("Lightweight GitHub Releases in-app updater with SHA-256 verification and Compose Material 3 UI")
-                url.set("https://github.com/HUNTER-TA/android-devkit")
+                if (repoUrl != null) {
+                    url.set(repoUrl)
+                }
             }
         }
     }

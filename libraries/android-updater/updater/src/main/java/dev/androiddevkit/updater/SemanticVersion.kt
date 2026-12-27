@@ -1,4 +1,4 @@
-package io.github.hunterta.updater
+package dev.androiddevkit.updater
 
 /**
  * Semantic version parser & comparator supporting tags like "v1.2.3", "1.2.3", and "v1.2.3-rc.1".

@@ -1,4 +1,4 @@
-package io.github.hunterta.updater.ui
+package dev.androiddevkit.updater.ui
 
 import android.content.Intent
 import android.net.Uri
@@ -42,11 +42,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import io.github.hunterta.updater.ApkInstaller
-import io.github.hunterta.updater.AppUpdateController
-import io.github.hunterta.updater.ReleaseInfo
-import io.github.hunterta.updater.UpdateConfig
-import io.github.hunterta.updater.UpdateUiState
+import dev.androiddevkit.updater.ApkInstaller
+import dev.androiddevkit.updater.AppUpdateController
+import dev.androiddevkit.updater.ReleaseInfo
+import dev.androiddevkit.updater.UpdateConfig
+import dev.androiddevkit.updater.UpdateUiState
 import java.util.Locale
 
 @Composable

@@ -1,4 +1,4 @@
-package io.github.hunterta.updater
+package dev.androiddevkit.updater
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -12,38 +12,38 @@ class GitHubReleaseParserTest {
         val json = """
             {
               "tag_name": "v1.2.0",
-              "name": "PowerTether v1.2.0",
+              "name": "SampleApp v1.2.0",
               "body": "### Changes\n- Added in-app updater",
-              "html_url": "https://github.com/HUNTER-TA/power-tether/releases/tag/v1.2.0",
+              "html_url": "https://github.com/example/sample-app/releases/tag/v1.2.0",
               "prerelease": false,
               "published_at": "2026-12-26T00:00:00Z",
               "assets": [
                 {
-                  "name": "power-tether-v1.2.0-debug.apk",
+                  "name": "sample-app-v1.2.0-debug.apk",
                   "size": 1000,
                   "browser_download_url": "https://example.com/debug.apk",
-                  "url": "https://api.github.com/repos/HUNTER-TA/power-tether/releases/assets/1"
+                  "url": "https://api.github.com/repos/example/sample-app/releases/assets/1"
                 },
                 {
-                  "name": "power-tether-v1.2.0-release.apk",
+                  "name": "sample-app-v1.2.0-release.apk",
                   "size": 2000,
                   "browser_download_url": "https://example.com/release.apk",
-                  "url": "https://api.github.com/repos/HUNTER-TA/power-tether/releases/assets/2"
+                  "url": "https://api.github.com/repos/example/sample-app/releases/assets/2"
                 },
                 {
                   "name": "SHA256SUMS.txt",
                   "size": 120,
                   "browser_download_url": "https://example.com/SHA256SUMS.txt",
-                  "url": "https://api.github.com/repos/HUNTER-TA/power-tether/releases/assets/3"
+                  "url": "https://api.github.com/repos/example/sample-app/releases/assets/3"
                 }
               ]
             }
         """.trimIndent()
 
-        val release = GitHubReleaseParser.parseSingleRelease(json, "power-tether")
+        val release = GitHubReleaseParser.parseSingleRelease(json, "sample-app")
         assertNotNull(release)
         assertEquals("v1.2.0", release!!.tagName)
-        assertEquals("power-tether-v1.2.0-release.apk", release.apkAsset?.name)
+        assertEquals("sample-app-v1.2.0-release.apk", release.apkAsset?.name)
         assertEquals("SHA256SUMS.txt", release.sha256Asset?.name)
     }
 

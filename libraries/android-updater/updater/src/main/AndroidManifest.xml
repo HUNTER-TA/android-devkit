@@ -6,13 +6,13 @@
 
     <application>
         <provider
-            android:name="io.github.hunterta.updater.UpdaterFileProvider"
+            android:name="dev.androiddevkit.updater.UpdaterFileProvider"
             android:authorities="${applicationId}.updater.fileprovider"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data
                 android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/hunterta_updater_file_paths" />
+                android:resource="@xml/android_updater_file_paths" />
         </provider>
     </application>
 

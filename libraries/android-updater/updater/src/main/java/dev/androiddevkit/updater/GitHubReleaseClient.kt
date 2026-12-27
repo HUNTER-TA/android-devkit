@@ -1,4 +1,4 @@
-package io.github.hunterta.updater
+package dev.androiddevkit.updater
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -20,7 +20,7 @@ class GitHubReleaseException(
 object GitHubReleaseClient {
 
     private const val API_BASE = "https://api.github.com"
-    private const val USER_AGENT = "HUNTER-TA-AndroidUpdater/1.0"
+    private const val USER_AGENT = "AndroidUpdater/2.0"
     private const val CONNECT_TIMEOUT_MS = 15_000
     private const val READ_TIMEOUT_MS = 30_000
     private const val MAX_REDIRECTS = 5
