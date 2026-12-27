@@ -239,7 +239,7 @@ jobs:
 
           def build_git_log_notes(prev_tag, current_tag):
               rev_range = f"{prev_tag}..{current_tag}" if prev_tag else current_tag
-              rc, out = run_git("log", "--no-merges", "--format=%h%x1f%s%x1f%b%x1e", rev_range)
+              rc, out = run_git("log", "--no-merges", "--format=%H%x1f%h%x1f%s%x1f%b%x1e", rev_range)
               if rc != 0 or not out.strip():
                   return ""
 
@@ -257,17 +257,19 @@ jobs:
               records = [r for r in out.split("\x1e") if r.strip()]
               for rec in records:
                   parts = rec.split("\x1f")
-                  if len(parts) < 2:
+                  if len(parts) < 3:
                       continue
-                  short_sha = parts[0].strip()
-                  subject = parts[1].strip()
-                  body = parts[2].strip() if len(parts) > 2 else ""
+                  full_sha = parts[0].strip()
+                  short_sha = parts[1].strip()
+                  subject = parts[2].strip()
+                  body = parts[3].strip() if len(parts) > 3 else ""
 
                   if not subject:
                       continue
                   if len(records) > 1 and re.fullmatch(r"chore:\s*initial\s+(?:empty\s+)?commit", subject, re.IGNORECASE):
                       continue
 
+                  sha_link = f"[`{short_sha}`]({server_url}/{repo}/commit/{full_sha})"
                   m = conv_re.match(subject)
                   is_breaking = "BREAKING CHANGE" in body
                   if m:
@@ -276,10 +278,10 @@ jobs:
                       desc = m.group("desc").strip()
                       if m.group("breaking"):
                           is_breaking = True
-                      item = f"- **{scope}**: {desc} (`{short_sha}`)" if scope else f"- {desc} (`{short_sha}`)"
+                      item = f"- **{scope}**: {desc} ({sha_link})" if scope else f"- {desc} ({sha_link})"
                   else:
                       ctype = "other"
-                      item = f"- {subject} (`{short_sha}`)"
+                      item = f"- {subject} ({sha_link})"
 
                   body_lines = []
                   for bl in body.splitlines():
@@ -343,6 +345,7 @@ jobs:
               changes_body = tag_notes or auto_notes or "- 変更履歴の自動抽出対象コミットはありません。"
           sha_text = Path("release-artifacts/SHA256SUMS.txt").read_text(encoding="utf-8").strip()
 
+          apk_url = f"{server_url}/{repo}/releases/download/{tag}/{apk_name}"
           lines = [
               f"## {display_name} {tag}",
               "",
@@ -351,7 +354,7 @@ jobs:
               changes_body,
               "",
               "### ビルド情報",
-              f"- **APK**: `{apk_name}`",
+              f"- **APK**: [`{apk_name}`]({apk_url})",
               f"- **Version Code**: `{version_code}`",
               "- **Signing**: Release signed"
               if signed
