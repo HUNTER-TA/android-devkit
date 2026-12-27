@@ -1,4 +1,4 @@
-# Master Version Catalog for HUNTER-TA Android Apps
+# Master Version Catalog for Android Apps
 # Check drift across apps with: android-dev deps check
 
 [versions]
@@ -15,7 +15,7 @@ coroutines = "1.9.0"
 composeBom = "2024.12.01"
 
 junit = "4.13.2"
-huntertaUpdater = "1.0.0"
+androidUpdater = "2.0.0"
 
 # Optional app-specific libraries (tracked for consistency when used)
 okhttp = "4.12.0"

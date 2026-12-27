@@ -15,6 +15,6 @@ concurrency:
 
 jobs:
   ci:
-    uses: HUNTER-TA/android-devkit/.github/workflows/reusable-android-ci.yml@v1
+    uses: __DEVKIT_REPO__/.github/workflows/reusable-android-ci.yml@v1
     with:
       app_name: __APP_NAME__

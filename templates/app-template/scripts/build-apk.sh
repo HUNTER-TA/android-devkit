@@ -12,7 +12,7 @@ if command -v android-dev >/dev/null 2>&1; then
     exec android-dev build "$@"
 fi
 
-IMAGE_NAME="${ANDROID_BUILDER_IMAGE:-ghcr.io/hunter-ta/android-builder:sdk35}"
+IMAGE_NAME="${ANDROID_BUILDER_IMAGE:-__BUILDER_IMAGE__}"
 GRADLE_CACHE_DIR="${ANDROID_GRADLE_CACHE:-${HOME}/.cache/android-gradle}"
 APP_NAME="$(basename "${PROJECT_DIR}")"
 BUILD_TYPE="${1:-debug}"

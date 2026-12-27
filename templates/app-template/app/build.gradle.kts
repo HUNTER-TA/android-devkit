@@ -104,7 +104,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.extended)
 
-    implementation(libs.hunterta.android.updater)
+    implementation(libs.android.updater)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
 

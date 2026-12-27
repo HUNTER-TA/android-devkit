@@ -3,7 +3,7 @@ set -euo pipefail
 
 # ==============================================================================
 # android-dev — Unified Android Development, Build, Signing & Release CLI
-# Part of HUNTER-TA/android-devkit
+# Part of android-devkit
 # ==============================================================================
 
 SOURCE="${BASH_SOURCE[0]}"
@@ -15,10 +15,66 @@ done
 CLI_DIR="$(cd -P "$(dirname "${SOURCE}")" && pwd)"
 DEVKIT_DIR="${ANDROID_DEVKIT_DIR:-$(cd "${CLI_DIR}/.." && pwd)}"
 
-BUILDER_IMAGE="${ANDROID_BUILDER_IMAGE:-ghcr.io/hunter-ta/android-builder:sdk35}"
+detect_git_repo_slug() {
+    local repo_dir="$1"
+    local remote
+    remote="$(git -C "${repo_dir}" remote get-url origin 2>/dev/null || true)"
+    if [[ "${remote}" =~ github\.com[:/]([^/]+/[^/.]+)(\.git)?$ ]]; then
+        echo "${BASH_REMATCH[1]}"
+        return 0
+    fi
+    return 1
+}
+
+detect_devkit_repo() {
+    if [[ -n "${ANDROID_DEVKIT_REPO:-}" ]]; then
+        echo "${ANDROID_DEVKIT_REPO}"
+        return 0
+    fi
+    detect_git_repo_slug "${DEVKIT_DIR}"
+}
+
+detect_github_owner() {
+    if [[ -n "${ANDROID_GITHUB_OWNER:-}" ]]; then
+        echo "${ANDROID_GITHUB_OWNER}"
+        return 0
+    fi
+    local devkit_repo
+    if devkit_repo="$(detect_devkit_repo 2>/dev/null)"; then
+        echo "${devkit_repo%%/*}"
+        return 0
+    fi
+    local gh_bin
+    if gh_bin="$(find_gh 2>/dev/null)"; then
+        local login
+        login="$("${gh_bin}" api user -q .login 2>/dev/null || true)"
+        if [[ -n "${login}" ]]; then
+            echo "${login}"
+            return 0
+        fi
+    fi
+    return 1
+}
+
+resolve_builder_image() {
+    if [[ -n "${ANDROID_BUILDER_IMAGE:-}" ]]; then
+        echo "${ANDROID_BUILDER_IMAGE}"
+        return 0
+    fi
+    local devkit_repo
+    if devkit_repo="$(detect_devkit_repo 2>/dev/null)"; then
+        local owner_lower="${devkit_repo%%/*}"
+        owner_lower="${owner_lower,,}"
+        echo "ghcr.io/${owner_lower}/android-builder:sdk35"
+        return 0
+    fi
+    echo "android-builder:sdk35"
+}
+
+BUILDER_IMAGE="$(resolve_builder_image)"
 GRADLE_CACHE_DIR="${ANDROID_GRADLE_CACHE:-${HOME}/.cache/android-gradle}"
 SIGNING_ROOT="${ANDROID_SIGNING_DIR:-${HOME}/.config/android-signing}"
-APPS_ROOT="${ANDROID_APPS_DIR:-/home/hunter/git/android_apps}"
+APPS_ROOT="${ANDROID_APPS_DIR:-$(cd "${DEVKIT_DIR}/.." && pwd)}"
 
 color_info() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 color_ok()   { printf '\033[1;32m[OK]\033[0m %s\n' "$*"; }
@@ -31,12 +87,12 @@ die() {
 }
 
 find_gh() {
-    if command -v gh >/dev/null 2>&1; then
+    if [[ -n "${GH_BIN:-}" && -x "${GH_BIN}" ]]; then
+        echo "${GH_BIN}"
+    elif command -v gh >/dev/null 2>&1; then
         command -v gh
-    elif [[ -x "${HOME}/.gemini/config/plugins/github/skills/github/scripts/gh" ]]; then
-        echo "${HOME}/.gemini/config/plugins/github/skills/github/scripts/gh"
     else
-        die "gh CLI が見つかりません。GitHub CLI を導入してください。"
+        die "gh CLI が見つかりません。GitHub CLI を導入するか GH_BIN を設定してください。"
     fi
 }
 
@@ -343,7 +399,8 @@ cmd_keystore() {
             shift || true
             [[ -n "${app_name}" ]] || die "Usage: android-dev keystore create <app-name> [--alias <alias>] [--dname <dname>]"
             local key_alias="${app_name//-/}"
-            local dname="CN=${app_name}, OU=Release, O=HUNTER-TA, L=Tokyo, S=Tokyo, C=JP"
+            local default_org="${ANDROID_KEYSTORE_ORG:-$(detect_github_owner 2>/dev/null || echo "AndroidDev")}"
+            local dname="${ANDROID_KEYSTORE_DNAME:-CN=${app_name}, OU=Release, O=${default_org}}"
             while [[ $# -gt 0 ]]; do
                 case "$1" in
                     --alias) key_alias="$2"; shift ;;
@@ -400,8 +457,8 @@ cmd_keystore() {
         sync)
             local app_name="${1:-}"
             shift || true
-            [[ -n "${app_name}" ]] || die "Usage: android-dev keystore sync <app-name> [--repo HUNTER-TA/<app>] [--alias <alias>]"
-            local repo="HUNTER-TA/${app_name}"
+            [[ -n "${app_name}" ]] || die "Usage: android-dev keystore sync <app-name> [--repo <owner>/<app>] [--alias <alias>]"
+            local repo=""
             local key_alias="${app_name//-/}"
             while [[ $# -gt 0 ]]; do
                 case "$1" in
@@ -411,6 +468,18 @@ cmd_keystore() {
                 esac
                 shift
             done
+
+            if [[ -z "${repo}" ]]; then
+                if [[ -d "${APPS_ROOT}/${app_name}/.git" ]]; then
+                    repo="$(detect_git_repo_slug "${APPS_ROOT}/${app_name}" 2>/dev/null || true)"
+                fi
+                if [[ -z "${repo}" ]]; then
+                    local detected_owner=""
+                    detected_owner="$(detect_github_owner 2>/dev/null || true)"
+                    [[ -n "${detected_owner}" ]] && repo="${detected_owner}/${app_name}"
+                fi
+                [[ -n "${repo}" ]] || die "対象リポジトリを自動検出できませんでした。--repo <owner>/<app> を指定してください。"
+            fi
 
             local ks_file="${SIGNING_ROOT}/${app_name}/release.jks"
             [[ -f "${ks_file}" ]] || die "Keystore が見つかりません: ${ks_file}"
@@ -466,7 +535,7 @@ cmd_keystore() {
             cat <<'USAGE'
 Usage:
   android-dev keystore create <app-name> [--alias <alias>] [--dname <dname>]
-  android-dev keystore sync   <app-name> [--repo HUNTER-TA/<app>] [--alias <alias>]
+  android-dev keystore sync   <app-name> [--repo <owner>/<app>] [--alias <alias>]
   android-dev keystore list
 USAGE
             ;;
@@ -479,6 +548,8 @@ cmd_new() {
     local display_name=""
     local is_private="false"
     local parent_dir="${APPS_ROOT}"
+    local github_owner=""
+    local devkit_repo=""
 
     if [[ $# -gt 0 && "$1" != -* ]]; then
         app_name="$1"
@@ -488,11 +559,13 @@ cmd_new() {
         case "$1" in
             --package|-p) pkg="$2"; shift ;;
             --display-name|-n) display_name="$2"; shift ;;
+            --owner|-o) github_owner="$2"; shift ;;
+            --devkit-repo) devkit_repo="$2"; shift ;;
             --private) is_private="true" ;;
             --dir|-d) parent_dir="$2"; shift ;;
             -h|--help)
                 cat <<'USAGE'
-Usage: android-dev new <app-name> --package <com.example.app> --display-name <AppName> [--private] [--dir <parent>]
+Usage: android-dev new <app-name> --package <com.example.app> --display-name <AppName> [--owner <github-owner>] [--devkit-repo <owner/repo>] [--private] [--dir <parent>]
 USAGE
                 return 0
                 ;;
@@ -502,7 +575,25 @@ USAGE
     done
 
     [[ -n "${app_name}" && -n "${pkg}" && -n "${display_name}" ]] \
-        || die "Usage: android-dev new <app-name> --package <com.example.app> --display-name <AppName> [--private] [--dir <parent>]"
+        || die "Usage: android-dev new <app-name> --package <com.example.app> --display-name <AppName> [--owner <github-owner>] [--devkit-repo <owner/repo>] [--private] [--dir <parent>]"
+
+    if [[ -z "${github_owner}" ]]; then
+        github_owner="$(detect_github_owner 2>/dev/null || true)"
+        if [[ -z "${github_owner}" ]]; then
+            github_owner="your-github-username"
+            color_warn "GitHub オーナーを自動検出できなかったため '${github_owner}' を仮設定します（--owner で指定可能）。"
+        fi
+    fi
+
+    if [[ -z "${devkit_repo}" ]]; then
+        devkit_repo="$(detect_devkit_repo 2>/dev/null || echo "${github_owner}/android-devkit")"
+    fi
+    local devkit_owner="${devkit_repo%%/*}"
+    local devkit_owner_lower="${devkit_owner,,}"
+    local devkit_repo_name="${devkit_repo#*/}"
+    local tpl_builder_image="${ANDROID_BUILDER_IMAGE:-ghcr.io/${devkit_owner_lower}/android-builder:sdk35}"
+    local maven_repo_url="${ANDROID_MAVEN_REPO_URL:-https://${devkit_owner_lower}.github.io/${devkit_repo_name}/maven}"
+    local updater_group_id="${ANDROID_UPDATER_GROUP_ID:-io.github.${devkit_owner_lower}}"
 
     local target_dir="${parent_dir}/${app_name}"
     [[ ! -e "${target_dir}" ]] || die "出力先が既に存在します: ${target_dir}"
@@ -530,15 +621,32 @@ USAGE
     rmdir "${target_dir}/app/src/main/java/__PACKAGE_PATH__" "${target_dir}/app/src/test/java/__PACKAGE_PATH__"
 
     # Substitute placeholders in text files
-    python3 - "${target_dir}" "${app_name}" "${pkg}" "${display_name}" "${is_private}" <<'PY'
+    python3 - "${target_dir}" "${app_name}" "${pkg}" "${display_name}" "${is_private}" \
+        "${github_owner}" "${devkit_repo}" "${tpl_builder_image}" "${maven_repo_url}" "${updater_group_id}" <<'PY'
 import os, sys
 
-root, app_name, pkg, display_name, is_private = sys.argv[1:6]
+(
+    root,
+    app_name,
+    pkg,
+    display_name,
+    is_private,
+    github_owner,
+    devkit_repo,
+    builder_image,
+    maven_repo_url,
+    updater_group_id,
+) = sys.argv[1:11]
 replacements = {
     "__APP_NAME__": app_name,
     "__PACKAGE_NAME__": pkg,
     "__DISPLAY_NAME__": display_name,
     "__IS_PRIVATE__": is_private,
+    "__GITHUB_OWNER__": github_owner,
+    "__DEVKIT_REPO__": devkit_repo,
+    "__BUILDER_IMAGE__": builder_image,
+    "__MAVEN_REPO_URL__": maven_repo_url,
+    "__UPDATER_GROUP_ID__": updater_group_id,
 }
 skip_exts = {".jar", ".png", ".webp", ".jks"}
 
@@ -716,6 +824,8 @@ PY
 cmd_doctor() {
     color_info "Running android-dev environment diagnostics..."
     echo "  DEVKIT_DIR:       ${DEVKIT_DIR}"
+    echo "  DEVKIT_REPO:      $(detect_devkit_repo 2>/dev/null || echo "(not detected)")"
+    echo "  APPS_ROOT:        ${APPS_ROOT}"
     echo "  BUILDER_IMAGE:    ${BUILDER_IMAGE}"
     echo "  GRADLE_CACHE_DIR: ${GRADLE_CACHE_DIR}"
     echo "  SIGNING_ROOT:     ${SIGNING_ROOT}"
@@ -778,7 +888,7 @@ Usage:
   android-dev install [debug|release] [--serial <id>] [--apk <path>]
   android-dev release <vX.Y.Z> [--skip-local-checks]
   android-dev keystore <create|sync|list> ...
-  android-dev new <app-name> --package <pkg> --display-name <name> [--private]
+  android-dev new <app-name> --package <pkg> --display-name <name> [--owner <owner>] [--private]
   android-dev deps check [apps-dir]
   android-dev obtainium export [-o <file.json>]
   android-dev doctor

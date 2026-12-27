@@ -15,9 +15,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import io.github.hunterta.updater.UpdateConfig
-import io.github.hunterta.updater.ui.UpdateSectionCard
-import io.github.hunterta.updater.ui.rememberAppUpdateController
+import dev.androiddevkit.updater.UpdateConfig
+import dev.androiddevkit.updater.ui.UpdateSectionCard
+import dev.androiddevkit.updater.ui.rememberAppUpdateController
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
 private fun AppScreen() {
     val updateController = rememberAppUpdateController(
         config = UpdateConfig(
-            owner = "HUNTER-TA",
+            owner = "__GITHUB_OWNER__",
             repo = "__APP_NAME__",
             currentVersionName = BuildConfig.VERSION_NAME,
             currentVersionCode = BuildConfig.VERSION_CODE,

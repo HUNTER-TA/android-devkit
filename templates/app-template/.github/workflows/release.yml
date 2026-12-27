@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   release:
-    uses: HUNTER-TA/android-devkit/.github/workflows/reusable-android-release.yml@v1
+    uses: __DEVKIT_REPO__/.github/workflows/reusable-android-release.yml@v1
     with:
       app_name: __APP_NAME__
       display_name: __DISPLAY_NAME__
