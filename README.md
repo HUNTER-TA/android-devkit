@@ -90,7 +90,7 @@ android-dev obtainium export -o obtainium-apps.json
 | `ANDROID_KEYSTORE_ORG` | Keystore 生成時の既定 `O=` 組織名 | 自動検出されたオーナー名（または `AndroidDev`） |
 | `ANDROID_KEYSTORE_DNAME` | Keystore 生成時の既定 Distinguished Name 全体 | `CN=<app>, OU=Release, O=<org>` |
 | `ANDROID_DAEMON_IDLE_SECONDS` | オンデマンド Gradle デーモンの自動停止アイドル秒数 | `900`（15 分） |
-| `ANDROID_DAEMON_MEMORY` | オンデマンド Gradle デーモンのメモリ上限 | `4g` |
+| `ANDROID_DAEMON_MEMORY` | オンデマンド Gradle デーモンのメモリ上限 | `8g` |
 | `ANDROID_USE_DAEMON` | `build`/`test`/`lint` で既定デーモン利用（`true`/`false`） | `false`（`dev` は既定 `true`） |
 | `ANDROID_SIGN_DEBUG_WITH_RELEASE` | `true` 時、`debug` ビルドに Release 鍵署名を適用 | 未設定（`false`） |
 | `ANDROID_DEV_CONFIG_DIR` | デバイスエイリアス等のローカル設定保存先 | `~/.config/android-dev` |
