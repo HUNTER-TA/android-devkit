@@ -295,7 +295,9 @@ USAGE
 
     if [[ "${skip_checks}" != "true" ]]; then
         color_info "Running pre-release local checks (unit test + lint)..."
-        run_in_builder "${project_dir}" "./gradlew --no-daemon testDebugUnitTest lintDebug"
+        local release_use_daemon="false"
+        daemon_is_running && release_use_daemon="true"
+        run_gradle_in_builder "${project_dir}" "${release_use_daemon}" "testDebugUnitTest lintDebug"
     fi
 
     color_info "Creating annotated tag ${tag} and pushing to origin..."

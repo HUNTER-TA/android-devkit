@@ -398,6 +398,12 @@ run_in_builder() {
     ensure_builder_image
     mkdir -p "${GRADLE_CACHE_DIR}"
 
+    # Prevent Gradle journal-1.lock contention if the on-demand daemon container is currently active
+    if declare -F daemon_is_running >/dev/null 2>&1 && daemon_is_running; then
+        color_info "Stopping active builder daemon before one-shot build to avoid Gradle cache lock contention..."
+        daemon_stop
+    fi
+
     local extra_mounts=()
     local extra_envs=()
     if [[ -n "${ANDROID_KEYSTORE_PATH:-}" && -f "${ANDROID_KEYSTORE_PATH}" ]]; then
