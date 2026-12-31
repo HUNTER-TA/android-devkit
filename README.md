@@ -25,19 +25,39 @@ cd android-devkit
 mkdir -p ~/.local/bin
 ln -sf "$(pwd)/cli/android-dev" ~/.local/bin/android-dev
 
-# 環境診断
+# 環境診断 & ホスト adb 導入（推奨）
 android-dev doctor
+android-dev setup-adb
 
 # 新規アプリを作成（--owner / --devkit-repo は git remote から自動検出）
 android-dev new my-app --package com.example.myapp --display-name MyApp
 
-# アプリディレクトリ内でビルド・テスト・実機インストール
-android-dev build debug
-android-dev install debug
-
-# 署名鍵の作成 & GitHub Secrets 登録
-android-dev keystore create my-app
+# 署名鍵の作成 & ローカル高速署名用の認証情報保存（chmod 600）& GitHub Secrets 登録
+android-dev keystore create my-app --save-creds
+# 既存鍵の認証情報を後から保存する場合:
+android-dev keystore save-creds my-app
 android-dev keystore sync my-app
+
+# ワイヤレスデバッグ接続（mDNS 自動検出 / エイリアス保存 / ポート固定化）
+android-dev pair <ip:pairing-port> --save pixel7a
+android-dev connect pixel7a
+android-dev tcpip 5555 --root --save pixel7a
+
+# 高速実機デバッグループ（Release鍵署名Debug APKビルド → 上書きインストール → 起動 → logcat）
+android-dev dev --log
+# 本番同等 Release (R8込み) で確認したい場合:
+android-dev dev --release --log
+# ファイル保存で自動リビルド＆実機反映:
+android-dev watch
+
+# 単体ビルド・テスト・実機インストール・デバッグ補助
+android-dev build debug --signed --fast --daemon
+android-dev build release --fast
+android-dev install debug-signed --launch
+android-dev log -t "MyTag"
+android-dev apk info
+android-dev screenshot
+android-dev daemon status
 
 # リリース（テスト・Lint → タグ作成 → push → GitHub Actions 監視）
 android-dev release v1.0.0
@@ -69,4 +89,9 @@ android-dev obtainium export -o obtainium-apps.json
 | `ANDROID_SIGNING_DIR` | Release Keystore 保管ディレクトリ | `~/.config/android-signing` |
 | `ANDROID_KEYSTORE_ORG` | Keystore 生成時の既定 `O=` 組織名 | 自動検出されたオーナー名（または `AndroidDev`） |
 | `ANDROID_KEYSTORE_DNAME` | Keystore 生成時の既定 Distinguished Name 全体 | `CN=<app>, OU=Release, O=<org>` |
+| `ANDROID_DAEMON_IDLE_SECONDS` | オンデマンド Gradle デーモンの自動停止アイドル秒数 | `900`（15 分） |
+| `ANDROID_DAEMON_MEMORY` | オンデマンド Gradle デーモンのメモリ上限 | `4g` |
+| `ANDROID_USE_DAEMON` | `build`/`test`/`lint` で既定デーモン利用（`true`/`false`） | `false`（`dev` は既定 `true`） |
+| `ANDROID_SIGN_DEBUG_WITH_RELEASE` | `true` 時、`debug` ビルドに Release 鍵署名を適用 | 未設定（`false`） |
+| `ANDROID_DEV_CONFIG_DIR` | デバイスエイリアス等のローカル設定保存先 | `~/.config/android-dev` |
 | `GH_BIN` | 使用する `gh` CLI バイナリのパス | `PATH` 上の `gh` |
